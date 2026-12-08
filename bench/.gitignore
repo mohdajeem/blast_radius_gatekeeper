@@ -1,0 +1,4 @@
+# generated task data, repo checkouts and run output
+registry/data/
+.repos/
+runs/

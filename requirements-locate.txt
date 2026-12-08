@@ -1,0 +1,9 @@
+# Optional: mcp_locate, and mcp_context_pack given only an issue (the engine picks the functions).
+# Embeddings run on CPU; the model calls go to Gemini (GEMINI_API_KEY, or VERTEX_PROJECT_ID).
+-r requirements.txt
+google-genai>=1.0
+numpy
+torch
+transformers==4.51.3
+sentence-transformers==4.1.0
+einops
