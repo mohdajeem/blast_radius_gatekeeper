@@ -89,6 +89,43 @@ def test_flaky_retry_downgrades_new_regression_to_flaky_warn(tmp_path: Path):
     assert "::warning file=tests/test_calc.py,line=1::FLAKY_WARN" in ann
 
 
+def test_committed_head_retry_keeps_real_regression_as_new_regression(tmp_path: Path):
+    repo = tmp_path / "wt_retry_repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "src" / "calc.py").write_text("def double(x):\n    return x * 2\n", encoding="utf-8")
+    (repo / "tests" / "test_calc.py").write_text(
+        "from src.calc import double\n\ndef test_double():\n    assert double(3) == 6\n",
+        encoding="utf-8",
+    )
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "ci@example.com")
+    _git(repo, "config", "user.name", "CI Bot")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+
+    (repo / "src" / "calc.py").write_text("def double(x):\n    return x * 99\n", encoding="utf-8")
+    _git(repo, "add", "src/calc.py")
+    _git(repo, "commit", "-m", "break")
+    head_sha = _git(repo, "rev-parse", "HEAD")
+
+    analyzer = BlastRadiusAnalyzer(policy=BlastRadiusPolicy())
+    report = analyzer.analyze(str(repo), base_ref=base_sha, head_ref=head_sha)
+    test_cmd = f'"{sys.executable}" -m pytest -q -p no:cacheprovider -rfE {{files}}'
+    report = run_differential_tests(
+        report,
+        analyzer=analyzer,
+        test_command=test_cmd,
+        timeout=60,
+        retry_regressions=1,
+    )
+    outcomes = {r.test_id.split("::")[-1]: r.outcome for r in report.diff_test_results}
+    assert outcomes["test_double"] == "NEW_REGRESSION"
+    assert report.verdict == "BLOCK"
+
+
 def test_shallow_clone_recovery_and_actionable_error(tmp_path: Path):
     origin = tmp_path / "origin_repo"
     origin.mkdir()

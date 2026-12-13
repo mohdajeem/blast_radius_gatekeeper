@@ -239,7 +239,7 @@ def _run_in_worktree(
         if proc.returncode != 0:
             return {"status": "unavailable", "error": (proc.stderr or proc.stdout).strip()}
         added = True
-        existing_files = [f for f in test_files if (Path(tmp_dir) / f).is_file()]
+        existing_files = [f for f in test_files if (Path(tmp_dir) / f.split("::", 1)[0]).is_file()]
         if not existing_files:
             return {"status": "ran", "exit": 0, "passed": [], "failed": [], "seconds": 0.0}
         extra_pp = [p for p in (str(Path(tmp_dir) / "src"), tmp_dir) if Path(p).is_dir()]
