@@ -98,6 +98,30 @@ def test_cli_check_explain_and_cache_warm(tmp_path: Path, capsys):
     exp = json.loads(capsys.readouterr().out)
     assert any(c["symbol"] == "compute" for c in exp["upstream_callers"])
 
+    # Verify --format github-actions --out writes clean Markdown to file and annotations to stdout
+    out_md = tmp_path / "summary.md"
+    rc_gh = cli_main(
+        [
+            "check",
+            "--repo",
+            str(repo),
+            "--base",
+            "HEAD",
+            "--head",
+            "WORKING",
+            "--format",
+            "github-actions",
+            "--out",
+            str(out_md),
+        ]
+    )
+    assert rc_gh == 0
+    stdout_ann = capsys.readouterr().out
+    md_body = out_md.read_text(encoding="utf-8")
+    assert "::notice" in stdout_ann
+    assert "::notice" not in md_body
+    assert "<!-- blast-radius-gatekeeper:pr-latest -->" in md_body
+
 
 def test_mcp_get_pr_blast_radius_and_packaging_files(tmp_path: Path):
     repo = _create_cli_repo(tmp_path)

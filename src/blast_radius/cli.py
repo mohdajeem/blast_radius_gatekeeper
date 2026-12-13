@@ -63,7 +63,12 @@ def _cmd_check(args: argparse.Namespace) -> int:
     elif fmt == "github-actions":
         ann = render_github_annotations(report)
         md = render_pr_markdown(report, pr_id=args.pr_id)
-        output = (ann + "\n" + md).strip() + "\n"
+        if args.out:
+            if ann:
+                sys.stdout.write(ann)
+            output = md
+        else:
+            output = (ann + "\n" + md).strip() + "\n"
     else:
         output = render_json(report)
 
