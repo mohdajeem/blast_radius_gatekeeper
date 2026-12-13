@@ -130,3 +130,26 @@ def test_config_schema_change_triggers_smoke_fallback(tmp_path: Path):
     slice_files = select_test_slice(report, policy=policy)
     assert "tests/test_pricing.py" in slice_files
     assert "tests/test_unrelated.py" in slice_files
+
+
+def test_discover_skips_examples_and_flags_head_run_unusable(tmp_path: Path):
+    from blast_radius.diff_runner import _discover_all_test_files
+
+    repo = _create_diff_repo(tmp_path)
+    (repo / "examples" / "demo" / "tests").mkdir(parents=True)
+    (repo / "examples" / "demo" / "tests" / "test_demo.py").write_text(
+        "import nonexistent_pkg_xyz\ndef test_demo():\n    assert True\n",
+        encoding="utf-8",
+    )
+    discovered = _discover_all_test_files(str(repo))
+    assert "examples/demo/tests/test_demo.py" not in discovered
+    assert "tests/test_pricing.py" in discovered
+
+    # Force a command-level error (exit != 0 with failed == [])
+    analyzer = BlastRadiusAnalyzer(policy=BlastRadiusPolicy())
+    report = analyzer.analyze(str(repo), base_ref="HEAD", head_ref="WORKING")
+    bad_cmd = f'"{sys.executable}" -c "import sys; sys.exit(2)"'
+    report = run_differential_tests(report, analyzer=analyzer, test_command=bad_cmd)
+    assert report.metrics.get("head_run_unusable") is True
+    assert report.verdict in ("WARN", "BLOCK")
+    assert any("collection/setup error" in r for r in report.verdict_reasons)

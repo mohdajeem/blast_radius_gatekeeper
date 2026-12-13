@@ -30,14 +30,24 @@ def _count_total_test_files(repo: str) -> int:
     return total
 
 
+def _is_non_suite_dir(rel_path: str) -> bool:
+    parts = rel_path.replace("\\", "/").lower().split("/")[:-1]
+    return any(p in context_pack._NOT_A_SUITE_DIRS for p in parts)
+
+
 def _discover_all_test_files(repo: str) -> List[str]:
     skip = ignore_dirs()
     out: List[str] = []
     for root, dirs, files in os.walk(repo):
-        dirs[:] = sorted(d for d in dirs if d not in skip)
+        dirs[:] = sorted(d for d in dirs if d not in skip and d.lower() not in context_pack._NOT_A_SUITE_DIRS)
         for fn in sorted(files):
             rel = os.path.relpath(os.path.join(root, fn), repo).replace("\\", "/")
-            if context_pack._is_test(rel) and context_pack._is_test_module(rel) and not context_pack._not_a_suite(rel):
+            if (
+                context_pack._is_test(rel)
+                and context_pack._is_test_module(rel)
+                and not context_pack._not_a_suite(rel)
+                and not _is_non_suite_dir(rel)
+            ):
                 out.append(rel)
     return out
 
@@ -69,7 +79,12 @@ def select_test_slice(
     pol = policy or BlastRadiusPolicy()
     selected: List[str] = []
     for t in report.impacted_tests:
-        if t.file and t.file not in selected and not context_pack._not_a_suite(t.file):
+        if (
+            t.file
+            and t.file not in selected
+            and not context_pack._not_a_suite(t.file)
+            and not _is_non_suite_dir(t.file)
+        ):
             selected.append(t.file)
 
     inv_hits = _matching_files(report.changed_files, pol.invalidation_patterns)
@@ -466,6 +481,13 @@ def run_differential_tests(
 
     active_analyzer = active_analyzer or BlastRadiusAnalyzer()
     score, verdict, reasons = active_analyzer.score_and_verdict(report)
+    if head_run.get("status") == "ran" and head_run.get("exit") not in (0, None) and not head_run.get("failed"):
+        report.metrics["head_run_unusable"] = True
+        reasons.append(
+            f"Targeted test command exited with code {head_run.get('exit')} without reporting test results (collection/setup error)"
+        )
+        if verdict == "PASS":
+            verdict = "WARN"
     report.risk_score = score
     report.verdict = verdict
     report.verdict_reasons = reasons
