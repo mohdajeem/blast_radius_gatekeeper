@@ -127,3 +127,22 @@ def test_mermaid_12_node_cap_and_sanitization_and_determinism():
             label = line.split('["', 1)[1].rsplit('"]', 1)[0]
             for ch in ("(", ")", "[", "]", "<", ">", ";", '"'):
                 assert ch not in label
+
+
+def test_mermaid_prefers_code_symbol_over_workflow_config_for_arrows():
+    rep = BlastRadiusReport(
+        repo="/tmp/repo",
+        base_ref="main",
+        head_ref="feat",
+        changed_files=[".github/workflows/ci.yml", "src/app.py"],
+        changed_symbols=[
+            ChangedSymbol(file=".github/workflows/ci.yml", name="ci", kind="module_constant", start_line=1, end_line=5),
+            ChangedSymbol(file="src/app.py", name="url_for", kind="function", start_line=10, end_line=20),
+        ],
+        diff_test_results=[DiffTestResult(test_id="tests/test_app.py::test_url", outcome="NEW_REGRESSION")],
+        verdict="BLOCK",
+    ).finalize()
+    md = render_pr_markdown(rep)
+    # N1 is .github/workflows/ci.yml, N2 is src/app.py::url_for, N3 is FAIL: ...
+    assert 'N2 -->|"NEW_REGRESSION"| N3' in md
+    assert 'N1 -->|"NEW_REGRESSION"| N3' not in md

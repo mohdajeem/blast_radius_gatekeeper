@@ -59,18 +59,21 @@ def _render_impact_mermaid(report: BlastRadiusReport) -> str:
 
     # 1. Root changed nodes (changed_symbols, or changed_files fallback)
     root_ids: List[str] = []
+    preferred_root_id: str | None = None
     if report.changed_symbols:
         for sym in report.changed_symbols:
             nid = _ensure_node(("changed", f"{sym.file}::{sym.name}"), f"{sym.file}::{sym.name}", "changed")
             if nid:
                 root_ids.append(nid)
+                if preferred_root_id is None and sym.kind in ("function", "method", "class"):
+                    preferred_root_id = nid
     else:
         for cf in report.changed_files:
             nid = _ensure_node(("changed", cf), cf, "changed")
             if nid:
                 root_ids.append(nid)
 
-    primary_root = root_ids[0] if root_ids else None
+    primary_root = preferred_root_id or (root_ids[0] if root_ids else None)
 
     # 2. Prioritize high-risk paths first: NEW_REGRESSION & SignatureBreakAlert
     for sb in report.signature_breaks:
@@ -98,7 +101,9 @@ def _render_impact_mermaid(report: BlastRadiusReport) -> str:
         nid = _ensure_node(("caller", f"{caller.file}::{caller.symbol}"), f"{caller.file}::{caller.symbol}", "default")
         if nid:
             caller_ids.append(nid)
-        _add_edge(nid, primary_root, f"hop {caller.hop_depth}")
+        target_entry = nodes.get(("changed", caller.target_symbol)) if caller.target_symbol else None
+        target_id = target_entry[0] if target_entry else primary_root
+        _add_edge(nid, target_id, f"hop {caller.hop_depth}")
 
     pre_existing = [t for t in report.diff_test_results if t.outcome == "PRE_EXISTING_FAILURE"]
     for t in pre_existing:
