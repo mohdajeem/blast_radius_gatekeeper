@@ -55,7 +55,8 @@ DEFAULT_TEST_COMMAND = "python -m pytest -q -p no:cacheprovider -rfE {files}"
 _NO_STDIN = {"stdin": subprocess.DEVNULL, "timeout": 120}
 
 LANGS = {".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
-         ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript", ".java": "java"}
+         ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript", ".java": "java",
+         ".go": "go", ".rs": "rust"}
 
 
 def lang_of(path):
@@ -77,6 +78,10 @@ def _is_test_module(rel):
         return bool(re.search(r"[.\-_](tests?|spec)\.[cm]?[jt]sx?$", name)) or "/__tests__/" in "/" + rel
     if lang == "java":
         return bool(re.search(r"(Test|Tests|IT|TestCase)\.java$", name))
+    if lang == "go":
+        return name.endswith("_test.go")
+    if lang == "rust":
+        return name.endswith(".rs")
     return False
 
 
@@ -1010,6 +1015,10 @@ def default_command(repo, lang, module=""):
             gw = ("gradlew.bat" if win else "./gradlew") if (Path(repo) / ("gradlew.bat" if win else "gradlew")).exists() else "gradle"
             task = (":" + module.replace("/", ":") + ":test") if module else "test"
             return gw + " " + task + " {gradle_tests}"
+    if lang == "go":
+        return "go test -v ./..."
+    if lang == "rust":
+        return "cargo test"
     return None
 
 
@@ -1027,6 +1036,8 @@ _FAIL_PATTERNS = [
     re.compile(r"^\s*FAIL\s+(\S+\s+>\s+.+?)(?:\s+\d+ms)?\s*$"),                   # vitest
     re.compile(r"^\[ERROR\]\s{2,}([A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)(?::\d+)?"),  # Maven surefire
     re.compile(r"^(\S+ > .+?) FAILED$"),                                          # Gradle
+    re.compile(r"^--- FAIL:\s+(\S+)"),                                             # go test
+    re.compile(r"^test\s+(\S+)\s+\.\.\.\s+FAILED$"),                               # cargo test
 ]
 
 
@@ -1054,6 +1065,14 @@ def parse_results(out):
     if gr:
         done, fl = (int(x) for x in gr[-1])
         counts.update({"passed": done - fl, "failed": fl})
+    rs_sum = re.findall(r"test result: (?:ok|FAILED)\.\s+(\d+) passed;\s+(\d+) failed;", out or "")  # cargo test
+    if rs_sum:
+        ps, fl = (int(x) for x in rs_sum[-1])
+        counts.update({"passed": ps, "failed": fl})
+    go_pass = len(re.findall(r"^--- PASS:\s+\S+", out or "", re.M))
+    go_fail = len(re.findall(r"^--- FAIL:\s+\S+", out or "", re.M))
+    if go_pass or go_fail:
+        counts.update({"passed": go_pass, "failed": go_fail})
     return failed, counts
 
 

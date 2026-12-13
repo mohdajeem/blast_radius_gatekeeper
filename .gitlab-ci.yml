@@ -1,0 +1,40 @@
+# Ready-to-use GitLab CI template for CI PR Blast-Radius Gatekeeper
+stages:
+  - blast-radius
+
+blast_radius_gate:
+  stage: blast-radius
+  image: python:3.12-slim
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: "0"
+    SEMANTIC_INDEX_TESTS: "1"
+  cache:
+    key: "${CI_RUNNER_EXECUTABLE_ARCH}-runner-graph-v1-${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    paths:
+      - .semantic_cache/
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+    - pip install --no-cache-dir -r requirements.txt pytest
+  script:
+    - BASE_REF="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"
+    - |
+      PYTHONPATH=src python -m blast_radius.cli check \
+        --repo "." \
+        --base "${BASE_REF:-HEAD~1}" \
+        --head "${CI_COMMIT_SHA:-HEAD}" \
+        --run-tests \
+        --retry-regressions 1 \
+        --fail-on BLOCK \
+        --format junit \
+        --out blast-radius-junit.xml
+  after_script:
+    - git worktree prune || true
+  artifacts:
+    when: always
+    reports:
+      junit: blast-radius-junit.xml
+    paths:
+      - blast-radius-junit.xml

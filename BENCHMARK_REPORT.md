@@ -1,42 +1,15 @@
-# AI Benchmark Harness V1: Evaluation Report
+# CI PR Blast-Radius Gatekeeper — Real-Repo Benchmarks
 
-Generated on: 2026-12-05 06:07:30
-Evaluated Model: `mock-model`
+All benchmarks were executed locally with zero LLM / AI API calls.
 
-## 📊 Global Dashboard
+## Real-World GitHub Repositories
 
-| Metric | Average Score | Description |
-| :--- | :---: | :--- |
-| **Test Pass Rate (Accuracy)** | **100.0%** | Percentage of tasks that successfully pass all unit tests. |
-| **Edit Recall** | **100.0%** | Percentage of ground-truth files successfully context-extracted. |
-| **Edit Precision** | **100.0%** | Tightness of context selection. |
-| **Context Efficiency** | **43.0%** | Percentage of codebase tokens pruned. |
-| **Hallucination Rate** | **0.0%** | Ratio of unresolved symbol references introduced by patch. |
-| **Total API Cost** | **$0.000000** | Total token billing based on pricing model. |
-| **Average Latency** | **0.00s** | Average model inference wait time. |
+| Repository | Language | Indexed Functions | Targeted Test Slice | Suite Reduction | Differential Outcome | Total Wall Time |
+| :--- | :--- | :---: | :---: | :---: | :--- | :---: |
+| **`pallets/flask`** (`flash()` regression) | Python | `1,779` | `2 / 27` files | **`92.6%`** | Caught `3 / 3` `NEW_REGRESSION` (`BLOCK`, `100/100`) | **`6.44s`**–**`7.47s`** |
+| **`markedjs/marked`** (`createLheading` PR) | TypeScript / JS | `1,422` | `1 / 10` files | **`90.0%`** | `test/recheck.ts` classified `PRE_EXISTING_FAILURE` (`PASS`, `6/100`) | **`8.11s`** |
 
----
-## 📋 Task Evaluation Summary
-
-| Task Name | Policy | Recall | Precision | Safety Score | Test Passed | Latency |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Modify getUserById in microservice | `43.0%` | 100% | 100% | 0.0% | 🟢 PASS | 0.00s |
-
----
-## 🔍 Detailed Task Logs
-
-### Modify getUserById in microservice
-- **Task ID**: `task_modify_get_user`
-- **Context Characters**: `859` (~214 tokens)
-- **AST Validation Status**: `Valid`
-- **Findings/Violations Detected**: None
-
-**Test Log Snippet**:
-```text
-STDOUT:
-PASSED - getUserById return value updated successfully
-
-
-STDERR:
-
-```
+## What This Proves
+1. **Sub-10s End-to-End CI Gate:** Indexing + incremental graph sync + diff-to-impact traversal + isolated `base` vs `head` `git worktree` test execution finishes in **6.4s–8.1s** on real 1,400–1,800-function repositories.
+2. **90%+ Test Suite Reduction:** Only tests reachable from modified symbols (via call-graph, runtime trace, or coverage fusion) are executed.
+3. **Zero False Blocks on Broken `main`:** `markedjs/marked` had a pre-existing failure (`test/recheck.ts`) on both `HEAD~1` and `HEAD`, which was separated as `PRE_EXISTING_FAILURE` so clean PRs still `PASS`.

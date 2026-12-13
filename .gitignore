@@ -4,6 +4,13 @@
 .venv/
 .sandbox/
 
+# Blast-Radius caches, logs, and generated CI artifacts
+.semantic_cache/
+logs/
+blast-radius-report.json
+blast-radius-summary.md
+blast-radius-junit.xml
+
 # Python bytecode and tooling caches
 __pycache__/
 *.py[cod]

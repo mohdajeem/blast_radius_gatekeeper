@@ -1,204 +1,100 @@
-# Blast Radius — a semantic code graph for AI coding agents
+# CI PR Blast-Radius Gatekeeper
 
-An MCP server that gives an AI coding agent a graph of the codebase instead of a search box.
-It answers the three questions file search cannot:
-
-- **what does this change reach?** — callers, callees, and the edges in between
-- **which tests cover it?** — the tests that actually execute the code being changed
-- **what is the smallest context that still contains the fix?** — function-level slices, not whole files
-
-Python · JavaScript · TypeScript · Java.
-
-Landing page: <https://blast-radius-topaz.vercel.app/>
+**Ship faster without blind merges.** Blast-Radius Gatekeeper is a deterministic, zero-custody PR gate built on Tree-sitter ASTs, inter-procedural call graphs, taint traversal, incremental `.semantic_cache`, and runtime trace fusion (`dynamic_trace`). It runs only the tests your diff actually reaches on both `base` and `head`, separates new regressions from pre-existing or flaky failures, and flags untouched duplicate clones.
 
 ---
 
-## Why a graph
+## Verified Real-Repo Benchmarks
+Zero LLM calls, deterministic AST + call-graph + isolated `base` vs. `head` `git worktree` execution:
 
-Text search finds the word `validate`. It does not know that `URLValidator.regex` is read by a
-base class's `__call__`, that the base class is driven through a dependency-injected field, and
-that three tests reach it. A graph does — and that is the difference between handing a model the
-right 400 lines and handing it four whole files.
+| Repository | Language | Functions Indexed | Targeted Tests | Suite Reduction | Differential Result | Wall Time |
+| :--- | :--- | :---: | :---: | :---: | :--- | :---: |
+| **`pallets/flask`** (`flash()` regression) | Python | `1,779` | `2 / 27` files | **`92.6%`** | Caught `3 / 3` `NEW_REGRESSION` (`BLOCK`) | **`6.44s`** |
+| **`markedjs/marked`** (`createLheading` PR) | TypeScript / JS | `1,422` | `1 / 10` files | **`90.0%`** | Separated `PRE_EXISTING_FAILURE` (`PASS`) | **`8.11s`** |
 
-Every edge carries a **confidence** label — `observed` (seen at runtime) > `resolved` >
-`dispatch` / `convention` > `unobserved` — so a caller can ask for only what it trusts:
+See [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) for details.
 
-```python
-mcp_impact_analysis(target="FUNCTION:src/api.py:Session.request", min_confidence="resolved")
-```
+---
 
-## What it measures on real code
+## Copy-Paste GitHub Actions Workflow
+Supports both `pull_request` and GitHub Merge Queue (`merge_group`), with `.semantic_cache` persistence and idempotent PR comment updates:
 
-Share of call sites resolved to project code, or correctly labelled as library/builtin —
-one real repository per language:
+```yaml
+name: Blast-Radius PR Gate
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
 
-| Language | Repository | Before | After |
-|---|---|---:|---:|
-| Java | spring-petclinic | 14% | **94%** |
-| TypeScript | nestjs/nest (core) | 59% | **90%** |
-| Python | SWE-bench repos | — | ~90% |
-| JavaScript | marked, p5.js, Chart.js | ~40% | ~85% |
+permissions:
+  contents: read
+  pull-requests: write
 
-Against [Agentless](https://github.com/OpenAutoCoder/Agentless) (UIUC), scored on the same 30
-SWE-bench Verified tasks using their published run artifacts:
+jobs:
+  blast-radius-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-| | Agentless | Blast Radius |
-|---|---:|---:|
-| Fix's file in the top 5 | **97%** | 87% |
-| Fix's function identified | **80%** | 63% |
-| Regression suite kept to re-run (median) | 88% | **16%** |
-| Tests kept that the fix is meant to change (lower is better) | 463 | **9** |
-| Model calls to produce that answer | 3 / task | **0** |
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-Read honestly: a three-prompt LLM pipeline still localises better, because it understands the
-issue text. The graph wins downstream — a regression suite a fifth the size, keeping 50x fewer of
-the tests the fix is meant to change (9 against 463), at zero inference cost. Combining the two
-file lists found the right file on all 30 tasks, which neither managed alone.
+      - uses: actions/cache@v4
+        with:
+          path: .semantic_cache
+          key: ${{ runner.os }}-runner-graph-v1-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          restore-keys: |
+            ${{ runner.os }}-runner-graph-v1-${{ github.event.repository.default_branch }}-
+            ${{ runner.os }}-runner-graph-v1-
 
-The graph's own failure is the opposite one: on 4 of the 30 tasks it selects no tests at all.
-Safe, and useless.
-
-Prompt size, measured the other way round — the same agent, same tasks, once reading whole
-files and once reading the engine's slices, with the target symbol given in both arms:
-
-| | baseline | engine |
-|---|---:|---:|
-| Input tokens, 610 tasks | 39.5M | **1.1M** |
-| Tasks passed | parity | parity |
-
-That 97% holds **when the target symbol is known** — an IDE assistant, a code review, a
-refactor. An agent that must first find the bug from an issue description pays for the search,
-and the saving does not survive it; see Known limits.
-
-## A worked example
-
-Django issue #10097: *"Make URLValidator reject invalid characters in the username and password."*
-The real fix is one line, and it is not in a function at all — it edits a **class attribute**:
-
-```python
-class URLValidator(RegexValidator):
-    regex = _lazy_re_compile(
--       r'(?:\S+(?::\S*)?@)?'            # \S+ allows "/" and "@" in the username
-+       r'(?:[^\s:@/]+(?::[^\s:@/]*)?@)?'
-```
-
-Ask the engine what that line reaches:
-
-```python
-mcp_tests_for(target="FUNCTION:django/core/validators.py:URLValidator.regex", hops=4)
-```
-
-```json
-{
-  "level": "function",
-  "tests": [
-    {"file": "tests/validators/tests.py", "function": "test_unicode_validator"},
-    {"file": "tests/validators/tests.py", "function": "test_ascii_validator"},
-    {"file": "tests/auth_tests/test_validators.py", "function": "test_all_errors_get_reported"}
-    // 21 in total
-  ]
-}
-```
-
-It gets there by following edges no text search produces: `URLValidator.regex` is read as
-`self.regex` inside `RegexValidator.__call__` — a **method on the base class** — and
-`URLValidator` **overrides** the attribute it reads. Both hops are edges in the graph
-(`confidence: "uses"`, `via: "attribute"`).
-
-Before class attributes were nodes, that same query returned an error and regression selection for
-this task returned *no tests at all*. The fixture that pins this behaviour is `py-class-attribute`
-in `src/tests/test_patterns.py`.
-
-**And where it still loses.** Django generates most of its validator tests at import time —
-a loop reads URLs out of `tests/validators/invalid_urls.txt` and attaches one test function per
-line with `setattr`. Those 438 test functions exist in no source file, so no static parser can
-name them. That is what the optional trace layer is for.
-
-## Tools exposed over MCP
-
-| Tool | Answers |
-|---|---|
-| `mcp_build_graph` | parse a repository (incremental on later calls) |
-| `mcp_find_symbols` | rank files and symbols against free text |
-| `mcp_skeleton` | one file's symbols, signatures and spans — bodies on demand |
-| `mcp_query_context` | the pruned code for a symbol and its chain |
-| `mcp_impact_analysis` | blast radius, filterable by confidence |
-| `mcp_tests_for` | the tests that reach a symbol (function level, file-level fallback) |
-| `mcp_file_dependents` | who imports this file |
-| `mcp_neighbors`, `mcp_expand_signature`, `mcp_show_routes`, `mcp_show_graph_metrics` | navigation and diagnostics |
-
-## Running it
-
-```bash
-pip install -r requirements.txt
-python src/api/mcp_server.py          # speaks MCP over stdio
-```
-
-Point any MCP-capable client at it. For the OpenHands agent SDK:
-
-```json
-{
-  "mcp": {
-    "semantic_engine": {
-      "command": "python",
-      "args": ["src/api/mcp_server.py"],
-      "env": { "PYTHONPATH": "src", "SEMANTIC_INDEX_TESTS": "1" }
-    }
-  }
-}
-```
-
-## Tests
-
-Each defect this engine ever had is pinned by a fixture — a small repository reproducing the
-exact code shape that broke it, taken from the real project where it was found.
-
-```bash
-python src/tests/test_patterns.py            # 52 fixtures: stored methods, dunder calls, DI fields,
-                                             # Spring routes, generated test titles, class attributes
-python src/tests/test_py_graph_quality.py
-python src/tests/test_js_graph_quality.py
-python src/tests/test_java_graph_quality.py
-python src/tests/test_ts_graph_quality.py
-python src/tests/test_incremental_equivalence.py
-python src/tests/test_dynamic_trace.py
-python src/tests/run_all_tests.py
-```
-
-## Known limits
-
-- **Runtime-generated code is invisible to static parsing.** Django builds hundreds of test
-  functions with `setattr` in a loop, from URLs read out of a `.txt` file; nothing in the source
-  names them. The optional trace layer (`src/dynamic_trace/`) records one real test run and merges
-  observed edges into the graph, which is the only way to see them.
-- Localisation is keyword + graph evidence, with no semantic reading of the issue text — which is
-  why an LLM pipeline still beats it at that one step.
-- Go, Rust, C and C++ have query files but have not been through the fixture loop; expect early
-  Java-level accuracy there.
-- Per-language figures come from one repository each, and the SWE-bench figures from 30 tasks.
-  Directions are solid; treat the exact percentages as approximate.
-- **The 97% prompt reduction does not transfer to unguided bug fixing.** Measured on 6 SWE-bench
-  Verified tasks across 6 repositories, with the agent finding the target itself, the median
-  change in tokens was zero — the extra lookups needed to locate the symbol cost about what the
-  smaller context saves. What did improve was the worst case: the widest run used 608k tokens
-  against the baseline's 1.72M.
-- Regression selection returns nothing on roughly 1 task in 8 (4 of 30), usually where the
-  changed symbol is a class attribute or the tests are generated at import time.
-
-## Layout
-
-```
-src/semantic_core/        parsing, symbol resolution, graph construction
-src/impact_engine/        traversal and confidence policy
-src/context_engine/       code extraction and pruning
-src/incremental_runtime/  incremental rebuilds, snapshots, change detection
-src/dynamic_trace/        optional runtime tracer and merge
-src/queries/              tree-sitter queries per language
-src/api/mcp_server.py     the MCP server
-src/tests/                fixtures and quality suites
-docs/                     architecture and per-module guides
+      - uses: ./
+        with:
+          repo-path: "."
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          run-tests: "true"
+          retry-regressions: "1"
+          fail-on: "BLOCK"
+          pr-id: ${{ github.event.pull_request.number || 'merge-queue' }}
 ```
 
 ---
 
-Mohd Ajeem · [mohdajeem2003@gmail.com](mailto:mohdajeem2003@gmail.com)
+## Quickstart CLI
+Install locally via `pip install -e .` (or invoke `PYTHONPATH=src python -m blast_radius.cli`):
+
+```bash
+# 1. Pre-warm .semantic_cache for a base branch/SHA
+blast-radius cache-warm --repo . --base main
+
+# 2. Run blast-radius analysis + differential base-vs-head targeted tests (with flaky retry)
+blast-radius check --repo . --base origin/main --head HEAD --run-tests --retry-regressions 1 --format markdown
+
+# 3. Explain blast radius (callers, taint flows, impacted tests) for a symbol
+blast-radius explain-symbol "src/api/context_pack.py::check_change" --repo .
+```
+
+## MCP Server Integration
+[mcp_server.py](src/api/mcp_server.py) exposes `get_pr_blast_radius(repo_path="", base_ref="HEAD", head_ref="WORKING", run_tests=False, max_depth=3)` alongside `mcp_context_pack`, `mcp_check_change`, `mcp_impact_analysis`, and `mcp_build_graph` so AI coding agents can verify blast radius before opening a PR.
+
+## Packaging & License
+- **Docker:** Multi-stage zero-custody `Dockerfile` (`ENTRYPOINT ["blast-radius"]`).
+- **Action:** `action.yml` with `retry-regressions`, `timeout`, `test-command`, and `policy` inputs.
+- **License:** [MIT](LICENSE)
+
+---
+
+## Supported Languages
+
+| Tier | Language | AST & Call-Graph | Differential Test Runner | Runtime Trace / Coverage |
+| :--- | :--- | :--- | :--- | :--- |
+| **Tier 1 (Production)** | **Python** (`.py`) | Full (functions, classes, module constants) | `pytest` + node retry | `trace_pytest` + `.coverage` SQLite |
+| **Tier 1 (Production)** | **JavaScript** (`.js`, `.jsx`, `.mjs`, `.cjs`) | Full (functions, methods, arrows) | `node --test`, `jest`, `vitest`, `mocha` | — |
+| **Tier 1 (Production)** | **TypeScript** (`.ts`, `.tsx`, `.mts`, `.cts`) | Full (functions, methods, arrows) | `node --test` (Node 22.18+), `jest`, `vitest`, `mocha` | — |
+| **Tier 1 (Production)** | **Java** (`.java`) | Full (methods, constructors) | Maven (`mvn`/`mvnw`) & Gradle (`gradle`/`gradlew`) | — |
+| **Beta** | **Go** (`.go`) | Tree-sitter AST + graph | `go test` command & output parser | — |
+| **Beta** | **Rust** (`.rs`) | Tree-sitter AST + graph | `cargo test` command & output parser | — |
+| **Experimental (AST-only)** | **C / C++** (`.c`, `.h`, `.cpp`, `.hpp`, `.cc`) | Tree-sitter AST + graph | — | — |

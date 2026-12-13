@@ -1,0 +1,49 @@
+# CI PR Blast-Radius Gatekeeper Policy
+max_caller_depth: 3
+critical_paths:
+  - src/api/
+  - src/auth/
+  - src/payment/
+  - src/impact_engine/
+
+weights:
+  caller_per_hop_1: 6
+  caller_per_hop_2_plus: 3
+  critical_path_hit: 20
+  taint_flow_hit: 25
+  untouched_clone_hit: 10
+  new_regression: 50
+  flaky_warn: 15
+  signature_break_hit: 25
+  untested_diff_hit: 15
+  cochange_miss_hit: 10
+
+thresholds:
+  warn_score: 30
+  block_score: 70
+  block_on_new_regression: true
+  min_clone_confidence: 0.45
+
+fallback_triggers:
+  - conftest.py
+  - fixtures/
+  - schema
+  - migrations/
+  - alembic/
+  - .sql
+  - .yaml
+  - .yml
+
+invalidation_patterns:
+  - pyproject.toml
+  - requirements
+  - package.json
+  - package-lock.json
+  - Dockerfile
+  - .env
+  - .github/workflows/
+  - .gitlab-ci.yml
+
+invalidation_mode: smoke
+unmapped_change_mode: smoke
+smoke_test_paths: []

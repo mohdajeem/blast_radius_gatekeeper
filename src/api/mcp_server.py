@@ -1998,6 +1998,42 @@ def mcp_check_change(diff: str = "", run_tests: bool = True, test_command: str =
     return _cp.format_check(res)
 
 
+@mcp.tool()
+def get_pr_blast_radius(
+    repo_path: str = "",
+    base_ref: str = "HEAD",
+    head_ref: str = "WORKING",
+    run_tests: bool = False,
+    max_depth: int = 3,
+) -> dict:
+    """
+    Structured CI PR blast-radius report: changed symbols, multi-hop upstream callers,
+    untouched same_pattern clones, taint/impact flows, impacted tests/routes, and verdict.
+
+    Args:
+        repo_path: Repository path (defaults to indexed repo or MCP_REPO_PATH).
+        base_ref: Base git ref or SHA (default: HEAD).
+        head_ref: Head git ref, SHA, or WORKING (default: WORKING).
+        run_tests: Whether to execute differential base-vs-head targeted tests.
+        max_depth: Maximum upstream caller hop depth (default: 3).
+    """
+    repo = _repo_for_tool(repo_path)
+    if not repo:
+        return {"error": "pass repo_path (or set MCP_REPO_PATH)"}
+    from blast_radius.analyzer import BlastRadiusAnalyzer
+    from blast_radius.diff_runner import run_differential_tests
+    from blast_radius.models import load_policy
+
+    policy = load_policy(Path(repo) / "blast_radius_policy.yaml")
+    policy.max_caller_depth = max_depth
+    analyzer = BlastRadiusAnalyzer(policy=policy, srv=sys.modules[__name__])
+    with redirect_stdout_to_stderr():
+        report = analyzer.analyze(repo=repo, base_ref=base_ref, head_ref=head_ref)
+        if run_tests:
+            report = run_differential_tests(report, analyzer=analyzer)
+    return report.to_dict()
+
+
 # Internal benchmark/session telemetry tools stay off the MCP surface unless opted in
 # with MCP_TELEMETRY_TOOLS=1 (the Python functions remain importable directly).
 if os.environ.get("MCP_TELEMETRY_TOOLS", "").strip().lower() in ("1", "true", "yes", "on"):

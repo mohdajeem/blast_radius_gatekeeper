@@ -1,0 +1,112 @@
+name: Blast-Radius PR Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  blast-radius-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR with full history for base-vs-head diff
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore .semantic_cache
+        uses: actions/cache@v4
+        with:
+          path: .semantic_cache
+          key: ${{ runner.os }}-runner-graph-v1-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          restore-keys: |
+            ${{ runner.os }}-runner-graph-v1-${{ github.event.repository.default_branch }}-
+            ${{ runner.os }}-runner-graph-v1-
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest
+
+      - name: Run Blast-Radius Gatekeeper
+        id: brg
+        uses: ./
+        with:
+          repo-path: "."
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          run-tests: "true"
+          retry-regressions: "1"
+          fail-on: "BLOCK"
+          pr-id: ${{ github.event.pull_request.number || 'merge-queue' }}
+
+      - name: Upsert PR Blast-Radius Comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const summaryPath = '${{ steps.brg.outputs.report-md }}' || 'blast-radius-summary.md';
+            if (!fs.existsSync(summaryPath)) {
+              core.warning(`Summary file not found at ${summaryPath}; skipping PR comment.`);
+              return;
+            }
+            const body = fs.readFileSync(summaryPath, 'utf8');
+            const prNumber = context.payload.pull_request.number;
+            const marker = `<!-- blast-radius-gatekeeper:pr-${prNumber} -->`;
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                per_page: 100,
+              });
+              const existing = comments.find(
+                (comment) =>
+                  comment.user?.login === 'github-actions[bot]' &&
+                  typeof comment.body === 'string' &&
+                  comment.body.includes(marker)
+              );
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: prNumber,
+                  body,
+                });
+              }
+            } catch (err) {
+              const status = err?.status || err?.response?.status;
+              if (status === 403 || status === 404) {
+                core.warning(`Skipping PR comment upsert (likely forked PR with read-only token): ${err.message}`);
+              } else {
+                core.warning(`PR comment upsert failed: ${err.message}`);
+              }
+            }
+
+      - name: Cleanup interrupted git worktrees
+        if: always()
+        run: git worktree prune || true
+
+      - name: Upload Blast-Radius Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blast-radius-report
+          path: |
+            blast-radius-report.json
+            blast-radius-summary.md

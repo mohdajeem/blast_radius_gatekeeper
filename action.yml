@@ -1,0 +1,102 @@
+name: "CI PR Blast-Radius Gatekeeper"
+description: "Deterministic AST, call-graph, and differential base-vs-head test gatekeeper running inside your runner."
+branding:
+  icon: "shield"
+  color: "orange"
+inputs:
+  repo-path:
+    description: "Path to the checked-out repository"
+    required: false
+    default: "."
+  base-ref:
+    description: "Base git ref or SHA"
+    required: false
+    default: "origin/main"
+  head-ref:
+    description: "Head git ref or SHA"
+    required: false
+    default: "HEAD"
+  policy:
+    description: "Path to blast_radius_policy.yaml"
+    required: false
+    default: ""
+  run-tests:
+    description: "Whether to run differential base-vs-head targeted tests"
+    required: false
+    default: "true"
+  test-command:
+    description: "Override test command template with {files}"
+    required: false
+    default: ""
+  timeout:
+    description: "Timeout in seconds per base/head test subprocess"
+    required: false
+    default: "300"
+  retry-regressions:
+    description: "Re-run NEW_REGRESSION tests up to N times on head and downgrade passes to FLAKY_WARN"
+    required: false
+    default: "1"
+  fail-on:
+    description: "Comma-separated verdicts that fail the action (BLOCK or WARN,BLOCK)"
+    required: false
+    default: "BLOCK"
+  pr-id:
+    description: "Pull request number for idempotent PR comment marker"
+    required: false
+    default: "latest"
+outputs:
+  report-json:
+    description: "Path to generated blast-radius-report.json"
+    value: ${{ steps.gate.outputs.report_json }}
+  report-md:
+    description: "Path to generated blast-radius-summary.md"
+    value: ${{ steps.gate.outputs.report_md }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run Blast-Radius Gatekeeper
+      id: gate
+      shell: bash
+      run: |
+        EXTRA_ARGS=()
+        if [ "${{ inputs.run-tests }}" = "true" ]; then
+          EXTRA_ARGS+=(--run-tests)
+        fi
+        if [ -n "${{ inputs.policy }}" ]; then
+          EXTRA_ARGS+=(--policy "${{ inputs.policy }}")
+        fi
+        if [ -n "${{ inputs.test-command }}" ]; then
+          EXTRA_ARGS+=(--test-command "${{ inputs.test-command }}")
+        fi
+        if [ -n "${{ inputs.timeout }}" ]; then
+          EXTRA_ARGS+=(--timeout "${{ inputs.timeout }}")
+        fi
+        if [ -n "${{ inputs.retry-regressions }}" ]; then
+          EXTRA_ARGS+=(--retry-regressions "${{ inputs.retry-regressions }}")
+        fi
+
+        PYTHONPATH="${{ github.action_path }}/src" python -m blast_radius.cli check \
+          --repo "${{ inputs.repo-path }}" \
+          --base "${{ inputs.base-ref }}" \
+          --head "${{ inputs.head-ref }}" \
+          --pr-id "${{ inputs.pr-id }}" \
+          --format json \
+          --out blast-radius-report.json \
+          --fail-on NONE \
+          "${EXTRA_ARGS[@]}"
+
+        PYTHONPATH="${{ github.action_path }}/src" python -m blast_radius.cli check \
+          --repo "${{ inputs.repo-path }}" \
+          --base "${{ inputs.base-ref }}" \
+          --head "${{ inputs.head-ref }}" \
+          --pr-id "${{ inputs.pr-id }}" \
+          --format github-actions \
+          --out blast-radius-summary.md \
+          --fail-on "${{ inputs.fail-on }}" \
+          "${EXTRA_ARGS[@]}" || GATE_EXIT=$?
+
+        cat blast-radius-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+        echo "report_json=blast-radius-report.json" >> "$GITHUB_OUTPUT"
+        echo "report_md=blast-radius-summary.md" >> "$GITHUB_OUTPUT"
+        exit "${GATE_EXIT:-0}"
